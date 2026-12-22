@@ -25,19 +25,8 @@ static void Storage_LoadDefaults(void)
     s_config.version = STORAGE_VERSION;
     s_config.size = (uint16_t)sizeof(AppConfig_t);
 
-    s_config.admin_password[0] = '1';
-    s_config.admin_password[1] = '2';
-    s_config.admin_password[2] = '3';
-    s_config.admin_password[3] = '4';
-    s_config.admin_password[4] = '5';
-    s_config.admin_password[5] = '6';
-
-    s_config.user_password[0] = '6';
-    s_config.user_password[1] = '5';
-    s_config.user_password[2] = '4';
-    s_config.user_password[3] = '3';
-    s_config.user_password[4] = '2';
-    s_config.user_password[5] = '1';
+    memcpy(s_config.admin_password, "123456", 6U);
+    memcpy(s_config.user_password, "654321", 6U);
 
     s_config.card_count = 0;
     s_config.fingerprint_count = 0;

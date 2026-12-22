@@ -42,9 +42,11 @@ It covers:
 - Bluetooth fingerprint add: `FP ADD`/`FP CAPTURE`/`FP CANCEL`, two-step capture, ID allocation, local polling suppression, release wait, capacity/module errors, session timeout invalidation and save-failure rollback;
 - Bluetooth password failures sharing the global five-failure lockout with the keypad;
 - OLED timeout and wake;
-- auto-lock.
+- auto-lock;
+- whole-screen OLED character snapshots for locked/password/menu/enroll/lockout/unlocked states;
+- exact Bluetooth response strings for STATUS, errors, AUTH, lists and LOGOUT.
 
-The mock `BspRfid_ReadUid()` deliberately advances the simulated clock by 2 ms when a card is read. This reproduces the timing condition that previously caused an unsigned elapsed-time underflow after a card event. The current 155 tests pass with this latency and therefore serve as a regression check for the `App_Loop()` timestamp refresh fix.
+The mock `BspRfid_ReadUid()` deliberately advances the simulated clock by 2 ms when a card is read. This reproduces the timing condition that previously caused an unsigned elapsed-time underflow after a card event. The current 186 tests pass with this latency and therefore serve as a regression check for the `App_Loop()` timestamp refresh fix.
 
 Build and run:
 
@@ -56,7 +58,7 @@ gcc -std=c99 -Wall -Wextra `
 .\test_app.exe
 ```
 
-Result: 155 tests run, 0 failed.
+Result: 186 tests run, 0 failed.
 
 Note: these tests verify software state-machine behavior. They do not replace real checks of OLED, keypad, RC522, AS608, relay, Flash, BLE serial module, or the phone-side BLE app.
 
@@ -84,4 +86,4 @@ gcc -std=c99 -Wall -Wextra -Werror `
 
 Result: 6 tests run, 0 failed.
 
-Combined host test result: 20 logic + 155 state-machine + 6 AS608 driver = 181 tests, 0 failed.
+Combined host test result: 20 logic + 186 state-machine + 6 AS608 driver = 212 tests, 0 failed.

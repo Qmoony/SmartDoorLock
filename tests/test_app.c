@@ -908,8 +908,180 @@ static void test_low_power(void)
     check("key wakes display", g_oled_on == 1U);
 }
 
+/* Exact whole-screen characterisations; the "|" separates OLED pages 0..7. */
+static void check_frame(const char *name, const char *expected)
+{
+    char actual[200];
+    uint16_t length = 0U;
+    uint8_t i;
+
+    for (i = 0U; i < 8U; i++)
+    {
+        const char *row = (const char *)g_oled[i];
+        if (i != 0U)
+        {
+            actual[length] = '|';
+            length++;
+        }
+        while ((*row != '\0') && (length < (uint16_t)(sizeof(actual) - 2U)))
+        {
+            actual[length] = *row;
+            length++;
+            row++;
+        }
+    }
+    actual[length] = '\0';
+
+    check(name, strcmp(actual, expected) == 0);
+    if (strcmp(actual, expected) != 0)
+    {
+        printf("  expected: %s\n  actual:   %s\n", expected, actual);
+    }
+}
+
+static void check_bt_exact(const char *name, const char *expected)
+{
+    check(name, strcmp(g_hc06_log, expected) == 0);
+    if (strcmp(g_hc06_log, expected) != 0)
+    {
+        printf("  expected: %s  actual: %s\n", expected, g_hc06_log);
+    }
+}
+
+static void test_screen_snapshots(void)
+{
+    uint8_t i;
+
+    reset_system();
+    check_frame("snapshot locked",
+        "SMART LOCK||LOCKED||ENTER CODE||A: MENU|");
+    send_key('1');
+    send_key('2');
+    check_frame("snapshot password mask",
+        "SMART LOCK||PASSWORD||**||#=OK *=CLR B=BACK|");
+    reset_system();
+    send_key('A');
+    check_frame("snapshot admin auth",
+        "SMART LOCK||ADMIN PASSWORD||||#=OK *=CLR B=BACK|");
+    reset_system();
+    send_text("A123#");
+    check_frame("snapshot admin wrong notice",
+        "SMART LOCK||LOCKED||ENTER CODE||A: MENU|WRONG ADMIN PWD");
+    reset_system();
+    send_text("123456#");
+    check_frame("snapshot unlocked password",
+        "SMART LOCK||UNLOCKED|BY PASSWORD||AUTO LOCK 5s||#: LOCK");
+    advance_ms(1100U);
+    check_frame("snapshot unlocked countdown",
+        "SMART LOCK||UNLOCKED|BY PASSWORD||AUTO LOCK 4s||#: LOCK");
+    reset_system();
+    send_text("A123456#");
+    check_frame("snapshot menu",
+        "MENU|1 ADMIN PWD|2 USER PWD|3 ADD CARD|4 DEL CARD|5 FP MENU|6 EXIT|");
+    send_key('1');
+    check_frame("snapshot admin new",
+        "SETTINGS||NEW ADMIN PWD||||#=OK B=BACK|");
+    send_text("222222#");
+    check_frame("snapshot admin confirm",
+        "SETTINGS||CONFIRM ADMIN||||#=OK B=BACK|");
+    reset_system();
+    send_text("A123456#2");
+    check_frame("snapshot user new",
+        "SETTINGS||NEW USER PWD||||#=OK B=BACK|");
+    send_text("222222#");
+    check_frame("snapshot user confirm",
+        "SETTINGS||CONFIRM USER||||#=OK B=BACK|");
+    reset_system();
+    send_text("A123456#3");
+    check_frame("snapshot card add swipe",
+        "ADD CARD||SWIPE CARD||B: BACK|||");
+    reset_system();
+    present_card(g_card_uid);
+    send_text("A123456#3");
+    check_frame("snapshot card add remove",
+        "ADD CARD||REMOVE CARD||B: BACK|||");
+    reset_system();
+    send_text("A123456#4");
+    check_frame("snapshot card delete empty",
+        "DEL CARD||NO CARDS|||||");
+    reset_system();
+    g_config.card_count = 1U;
+    memcpy(g_config.card_uids[0], g_card_uid, 4U);
+    send_text("A123456#4");
+    check_frame("snapshot card delete used",
+        "DEL CARD|1: 12121212||||||");
+    reset_system();
+    send_text("A123456#5");
+    check_frame("snapshot fp menu",
+        "FP MENU|1 ENROLL|2 DELETE|3 EXIT||||");
+    send_key('1');
+    check_frame("snapshot fp enroll first",
+        "FP ENROLL||PLACE FINGER||B: BACK|||");
+    g_fp_image = 1U;
+    advance_ms(160U);
+    check_frame("snapshot fp enroll second",
+        "FP ENROLL||PLACE AGAIN||B: BACK|||");
+    reset_system();
+    send_text("A123456#52");
+    check_frame("snapshot fp delete empty",
+        "FP DELETE||NO FINGERPRINTS|||||");
+    reset_system();
+    g_config.fingerprint_count = 1U;
+    g_config.fingerprint_ids[0] = 3U;
+    send_text("A123456#52");
+    check_frame("snapshot fp delete used",
+        "FP DELETE||USED: 3||ENTER ID||B: BACK|");
+    reset_system();
+    for (i = 0U; i < 5U; i++)
+    {
+        send_text("000000#");
+    }
+    check_frame("snapshot lockout",
+        "SMART LOCK||TOO MANY TRIES||WAIT 60s|||");
+    reset_system();
+    bt_command("OPEN 123456\r\n");
+    check_frame("snapshot unlocked bluetooth",
+        "SMART LOCK||UNLOCKED|BY BLUETOOTH||AUTO LOCK 5s||#: LOCK");
+    reset_system();
+    memcpy(g_config.card_uids[0], g_card_uid, 4U);
+    g_config.card_count = 1U;
+    present_card(g_card_uid);
+    check_frame("snapshot unlocked card",
+        "SMART LOCK||UNLOCKED|BY CARD||AUTO LOCK 5s||#: LOCK");
+    reset_system();
+    g_config.fingerprint_count = 1U;
+    g_config.fingerprint_ids[0] = 0U;
+    g_fp_image = 1U;
+    g_fp_search_ok = 1U;
+    g_fp_search_page = 0U;
+    advance_ms(200U);
+    check_frame("snapshot unlocked fingerprint",
+        "SMART LOCK||UNLOCKED|BY FINGERPRINT||AUTO LOCK 5s||#: LOCK");
+}
+
+static void test_bluetooth_snapshots(void)
+{
+    reset_system();
+    bt_command("STATUS\r\n");
+    check_bt_exact("bt exact locked status", "STATE: LOCKED\r\n");
+    bt_command("BOGUS\r\n");
+    check_bt_exact("bt exact unknown command", "ERR: COMMAND\r\n");
+    bt_command("OPEN 000000\r\n");
+    check_bt_exact("bt exact password error", "ERR: PASSWORD\r\n");
+    bt_command("AUTH 123456\r\n");
+    check_bt_exact("bt exact auth ok", "OK: ADMIN\r\n");
+    bt_command("CARD LIST\r\n");
+    check_bt_exact("bt exact empty card list", "CARDS: 0\r\n");
+    bt_command("FP LIST\r\n");
+    check_bt_exact("bt exact empty fp list", "FINGERPRINTS: 0\r\n");
+    bt_command("LOGOUT\r\n");
+    check_bt_exact("bt exact logout", "OK: LOGOUT\r\n");
+}
+
 int main(void)
 {
+    test_screen_snapshots();
+    test_bluetooth_snapshots();
     test_passwords();
     test_lockout();
     test_admin_menu();

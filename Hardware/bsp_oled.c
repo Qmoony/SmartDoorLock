@@ -1,31 +1,14 @@
 #include "stm32f10x.h"
 #include "bsp_oled.h"
 #include "sys_tick.h"
-#include "sys_uart.h"
 #include <string.h>
 
 #define OLED_I2C I2C1
 #define OLED_ADDRESS 0x78U
 #define OLED_I2C_CLOCK 100000U
 #define OLED_I2C_TIMEOUT 5000U
-#define OLED_DEBUG_UART 0U
 
 static uint8_t s_framebuffer[8][128];
-
-#if OLED_DEBUG_UART
-static uint8_t s_i2c_error_logged = 0U;
-
-static void BspOled_ReportError(void)
-{
-    if (s_i2c_error_logged == 0U)
-    {
-        s_i2c_error_logged = 1U;
-        SysUart_SendString(&SysUart1, "\r\n[OLED] I2C timeout\r\n");
-    }
-}
-#else
-#define BspOled_ReportError() ((void)0)
-#endif
 
 /* Standard 5x7 ASCII font, one page per character. */
 static const uint8_t s_font[95][5] =
@@ -154,7 +137,6 @@ static void BspOled_Write(uint8_t control, const uint8_t *data, uint16_t length)
     I2C_GenerateSTART(OLED_I2C, ENABLE);
     if (BspOled_WaitEvent(I2C_EVENT_MASTER_MODE_SELECT) == 0U)
     {
-        BspOled_ReportError();
         I2C_GenerateSTOP(OLED_I2C, ENABLE);
         return;
     }
@@ -162,7 +144,6 @@ static void BspOled_Write(uint8_t control, const uint8_t *data, uint16_t length)
     I2C_Send7bitAddress(OLED_I2C, OLED_ADDRESS, I2C_Direction_Transmitter);
     if (BspOled_WaitEvent(I2C_EVENT_MASTER_TRANSMITTER_MODE_SELECTED) == 0U)
     {
-        BspOled_ReportError();
         I2C_GenerateSTOP(OLED_I2C, ENABLE);
         return;
     }
@@ -173,7 +154,6 @@ static void BspOled_Write(uint8_t control, const uint8_t *data, uint16_t length)
     {
         if (BspOled_WaitEvent(I2C_EVENT_MASTER_BYTE_TRANSMITTING) == 0U)
         {
-            BspOled_ReportError();
             I2C_GenerateSTOP(OLED_I2C, ENABLE);
             return;
         }
@@ -182,7 +162,6 @@ static void BspOled_Write(uint8_t control, const uint8_t *data, uint16_t length)
 
     if (BspOled_WaitEvent(I2C_EVENT_MASTER_BYTE_TRANSMITTED) == 0U)
     {
-        BspOled_ReportError();
         I2C_GenerateSTOP(OLED_I2C, ENABLE);
         return;
     }

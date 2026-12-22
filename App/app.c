@@ -27,7 +27,6 @@
 #define APP_BT_FP_FIRST 1U
 #define APP_BT_FP_SECOND 2U
 #define APP_BT_FP_RELEASE 3U
-#define APP_DEBUG_UART 0U
 
 typedef enum
 {
@@ -36,10 +35,8 @@ typedef enum
     APP_STATE_ADMIN_AUTH,
     APP_STATE_UNLOCKED,
     APP_STATE_MENU,
-    APP_STATE_ADMIN_NEW,
-    APP_STATE_ADMIN_CONFIRM,
-    APP_STATE_USER_NEW,
-    APP_STATE_USER_CONFIRM,
+    APP_STATE_PASSWORD_NEW,
+    APP_STATE_PASSWORD_CONFIRM,
     APP_STATE_CARD_ADD,
     APP_STATE_CARD_DELETE,
     APP_STATE_FP_MENU,
@@ -59,6 +56,7 @@ static AppState_t s_state = APP_STATE_LOCKED;
 static uint8_t s_input[APP_MAX_INPUT_LENGTH + 1U];
 static uint8_t s_input_len = 0;
 static uint8_t s_temp_password[APP_PASSWORD_LENGTH];
+static uint8_t s_password_target = 0U;
 static uint8_t s_fail_count = 0;
 static uint8_t s_unlock_source = APP_UNLOCK_PASSWORD;
 static uint8_t s_card_present = 1;
@@ -86,12 +84,32 @@ static uint8_t s_bt_fp_id = 0U;
 
 static const char s_hex[] = "0123456789ABCDEF";
 
+typedef struct
+{
+    const char *label;
+    const char *uart_message;
+} AppUnlockSource_t;
+
+static const AppUnlockSource_t s_unlock_sources[] =
+{
+    { "BY PASSWORD", "UNLOCK BY PASSWORD\r\n" },
+    { "BY CARD", "UNLOCK BY CARD\r\n" },
+    { "BY BLUETOOTH", "UNLOCK BY BLUETOOTH\r\n" },
+    { "BY FINGERPRINT", "UNLOCK BY FINGERPRINT\r\n" }
+};
+
 static void App_SetNotice(const char *text, uint32_t duration_ms);
+static void App_NoticeAfterSave(const char *success);
+static void App_BtSaveReply(const char *success);
+static void App_BtSendTextNumber(const char *prefix, uint32_t value,
+                                 const char *suffix);
 static void App_WakeScreen(void);
 static void App_SleepScreen(void);
 static void App_ResetInput(void);
+static void App_SetState(AppState_t state);
 static void App_InputAdd(uint8_t digit);
 static uint8_t App_IsDigit(uint8_t key);
+static uint8_t App_HandleInputEdit(uint8_t key, uint8_t max_length);
 static void App_AuthFailure(const char *message, uint32_t now);
 static void App_Unlock(uint8_t source);
 static void App_Lock(void);
@@ -138,6 +156,15 @@ static void App_SleepScreen(void)
         s_screen_on = 0U;
         BspOled_DisplayOff();
         s_display_dirty = 0U;
+    }
+}
+
+static void App_UpdateCountdown(uint32_t remaining)
+{
+    if (remaining != (uint32_t)s_countdown_last)
+    {
+        s_countdown_last = (uint8_t)remaining;
+        s_display_dirty = 1;
     }
 }
 
@@ -192,10 +219,38 @@ static void App_SetNotice(const char *text, uint32_t duration_ms)
     s_display_dirty = 1;
 }
 
+static void App_NoticeAfterSave(const char *success)
+{
+    App_SetNotice((Storage_Save() != 0U) ? success : "SAVE FAIL", 1500U);
+}
+
+static void App_BtSaveReply(const char *success)
+{
+    BspHc06_SendString((Storage_Save() != 0U) ? success : "ERR: SAVE\r\n");
+}
+
+static void App_BtSendTextNumber(const char *prefix, uint32_t value,
+                                 const char *suffix)
+{
+    char number[11];
+
+    App_UintToText(value, number);
+    BspHc06_SendString(prefix);
+    BspHc06_SendString(number);
+    BspHc06_SendString(suffix);
+}
+
 static void App_ResetInput(void)
 {
     s_input_len = 0;
     s_input[0] = '\0';
+}
+
+static void App_SetState(AppState_t state)
+{
+    s_state = state;
+    App_ResetInput();
+    s_display_dirty = 1;
 }
 
 static uint8_t App_IsDigit(uint8_t key)
@@ -218,16 +273,32 @@ static void App_InputAdd(uint8_t digit)
     }
 }
 
+static uint8_t App_HandleInputEdit(uint8_t key, uint8_t max_length)
+{
+    if (App_IsDigit(key) != 0U)
+    {
+        if (s_input_len < max_length)
+        {
+            App_InputAdd(key);
+            s_display_dirty = 1;
+        }
+        return 1U;
+    }
+
+    if (key == '*')
+    {
+        App_ResetInput();
+        s_display_dirty = 1;
+        return 1U;
+    }
+
+    return 0U;
+}
+
 static void App_AuthFailure(const char *message, uint32_t now)
 {
     s_fail_count++;
     App_ResetInput();
-
-#if APP_DEBUG_UART
-    SysUart_SendString(&SysUart1, "PWD FAIL: ");
-    SysUart_SendString(&SysUart1, message);
-    SysUart_SendString(&SysUart1, "\r\n");
-#endif
 
     if (s_fail_count >= APP_FAIL_LIMIT)
     {
@@ -260,22 +331,7 @@ static void App_Unlock(uint8_t source)
     App_ResetInput();
     s_display_dirty = 1;
 
-    if (source == APP_UNLOCK_CARD)
-    {
-        SysUart_SendString(&SysUart1, "UNLOCK BY CARD\r\n");
-    }
-    else if (source == APP_UNLOCK_BLUETOOTH)
-    {
-        SysUart_SendString(&SysUart1, "UNLOCK BY BLUETOOTH\r\n");
-    }
-    else if (source == APP_UNLOCK_FINGERPRINT)
-    {
-        SysUart_SendString(&SysUart1, "UNLOCK BY FINGERPRINT\r\n");
-    }
-    else
-    {
-        SysUart_SendString(&SysUart1, "UNLOCK BY PASSWORD\r\n");
-    }
+    SysUart_SendString(&SysUart1, s_unlock_sources[source].uart_message);
 }
 
 static void App_Lock(void)
@@ -328,14 +384,7 @@ static void App_AddCard(const uint8_t uid[4])
     s_last_activity_ms = now;
     s_display_dirty = 1;
 
-    if (Storage_Save() != 0U)
-    {
-        App_SetNotice("CARD ADDED", 1500U);
-    }
-    else
-    {
-        App_SetNotice("SAVE FAIL", 1500U);
-    }
+    App_NoticeAfterSave("CARD ADDED");
 }
 
 static uint8_t App_RemoveCardAt(uint8_t index)
@@ -372,14 +421,7 @@ static void App_DeleteCard(uint8_t index)
     s_last_activity_ms = now;
     s_display_dirty = 1;
 
-    if (App_RemoveCardAt(index) != 0U)
-    {
-        App_SetNotice("CARD DELETED", 1500U);
-    }
-    else
-    {
-        App_SetNotice("SAVE FAIL", 1500U);
-    }
+    App_SetNotice((App_RemoveCardAt(index) != 0U) ? "CARD DELETED" : "SAVE FAIL", 1500U);
 }
 
 static uint8_t App_IsKnownCard(const uint8_t uid[4])
@@ -443,24 +485,17 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if (key == 'A')
             {
-                App_ResetInput();
-                s_state = APP_STATE_ADMIN_AUTH;
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_ADMIN_AUTH);
             }
             break;
 
         case APP_STATE_PASSWORD:
-            if (App_IsDigit(key) != 0U)
+            if (App_HandleInputEdit(key, APP_MAX_INPUT_LENGTH) != 0U)
             {
-                App_InputAdd(key);
-                s_display_dirty = 1;
+                break;
             }
-            else if (key == '*')
-            {
-                App_ResetInput();
-                s_display_dirty = 1;
-            }
-            else if (key == '#')
+
+            if (key == '#')
             {
                 if (Password_MatchesAny(s_input, s_input_len,
                                         s_config->admin_password,
@@ -475,27 +510,17 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if (key == 'B')
             {
-                s_state = APP_STATE_LOCKED;
-                App_ResetInput();
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_LOCKED);
             }
             break;
 
         case APP_STATE_ADMIN_AUTH:
-            if (App_IsDigit(key) != 0U)
+            if (App_HandleInputEdit(key, APP_PASSWORD_LENGTH) != 0U)
             {
-                if (s_input_len < APP_PASSWORD_LENGTH)
-                {
-                    App_InputAdd(key);
-                    s_display_dirty = 1;
-                }
+                break;
             }
-            else if (key == '*')
-            {
-                App_ResetInput();
-                s_display_dirty = 1;
-            }
-            else if (key == '#')
+
+            if (key == '#')
             {
                 if (Password_MatchExact(s_input, s_input_len,
                                         s_config->admin_password) != 0U)
@@ -512,9 +537,7 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if (key == 'B')
             {
-                s_state = APP_STATE_LOCKED;
-                App_ResetInput();
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_LOCKED);
             }
             break;
 
@@ -530,13 +553,15 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             if (key == '1')
             {
                 App_ResetInput();
-                s_state = APP_STATE_ADMIN_NEW;
+                s_password_target = 0U;
+                s_state = APP_STATE_PASSWORD_NEW;
                 s_display_dirty = 1;
             }
             else if (key == '2')
             {
                 App_ResetInput();
-                s_state = APP_STATE_USER_NEW;
+                s_password_target = 1U;
+                s_state = APP_STATE_PASSWORD_NEW;
                 s_display_dirty = 1;
             }
             else if (key == '3')
@@ -545,9 +570,7 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if (key == '4')
             {
-                App_ResetInput();
-                s_state = APP_STATE_CARD_DELETE;
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_CARD_DELETE);
             }
             else if (key == '5')
             {
@@ -569,42 +592,22 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if ((key == '6') || (key == 'B'))
             {
-                s_state = APP_STATE_LOCKED;
-                App_ResetInput();
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_LOCKED);
             }
             break;
 
-        case APP_STATE_ADMIN_NEW:
-        case APP_STATE_USER_NEW:
-            if (App_IsDigit(key) != 0U)
+        case APP_STATE_PASSWORD_NEW:
+            if (App_HandleInputEdit(key, APP_PASSWORD_LENGTH) != 0U)
             {
-                if (s_input_len < APP_PASSWORD_LENGTH)
-                {
-                    App_InputAdd(key);
-                    s_display_dirty = 1;
-                }
+                break;
             }
-            else if (key == '*')
-            {
-                App_ResetInput();
-                s_display_dirty = 1;
-            }
-            else if (key == '#')
+
+            if (key == '#')
             {
                 if (s_input_len == APP_PASSWORD_LENGTH)
                 {
                     memcpy(s_temp_password, s_input, APP_PASSWORD_LENGTH);
-                    if (s_state == APP_STATE_ADMIN_NEW)
-                    {
-                        s_state = APP_STATE_ADMIN_CONFIRM;
-                    }
-                    else
-                    {
-                        s_state = APP_STATE_USER_CONFIRM;
-                    }
-                    App_ResetInput();
-                    s_display_dirty = 1;
+                    App_SetState(APP_STATE_PASSWORD_CONFIRM);
                 }
                 else
                 {
@@ -613,33 +616,22 @@ static void App_HandleKey(uint8_t key, uint32_t now)
             }
             else if (key == 'B')
             {
-                s_state = APP_STATE_MENU;
-                App_ResetInput();
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_MENU);
             }
             break;
 
-        case APP_STATE_ADMIN_CONFIRM:
-        case APP_STATE_USER_CONFIRM:
-            if (App_IsDigit(key) != 0U)
+        case APP_STATE_PASSWORD_CONFIRM:
+            if (App_HandleInputEdit(key, APP_PASSWORD_LENGTH) != 0U)
             {
-                if (s_input_len < APP_PASSWORD_LENGTH)
-                {
-                    App_InputAdd(key);
-                    s_display_dirty = 1;
-                }
+                break;
             }
-            else if (key == '*')
-            {
-                App_ResetInput();
-                s_display_dirty = 1;
-            }
-            else if (key == '#')
+
+            if (key == '#')
             {
                 if ((s_input_len == APP_PASSWORD_LENGTH) &&
                     (memcmp(s_input, s_temp_password, APP_PASSWORD_LENGTH) == 0))
                 {
-                    if (s_state == APP_STATE_ADMIN_CONFIRM)
+                    if (s_password_target == 0U)
                     {
                         memcpy(s_config->admin_password, s_temp_password, APP_PASSWORD_LENGTH);
                     }
@@ -648,39 +640,19 @@ static void App_HandleKey(uint8_t key, uint32_t now)
                         memcpy(s_config->user_password, s_temp_password, APP_PASSWORD_LENGTH);
                     }
 
-                    if (Storage_Save() != 0U)
-                    {
-                        App_SetNotice("PASSWORD SAVED", 1500U);
-                    }
-                    else
-                    {
-                        App_SetNotice("SAVE FAIL", 1500U);
-                    }
+                    App_NoticeAfterSave("PASSWORD SAVED");
 
-                    s_state = APP_STATE_MENU;
-                    App_ResetInput();
-                    s_display_dirty = 1;
+                    App_SetState(APP_STATE_MENU);
                 }
                 else
                 {
                     App_SetNotice("PASSWORDS DIFFER", 1500U);
-                    if (s_state == APP_STATE_ADMIN_CONFIRM)
-                    {
-                        s_state = APP_STATE_ADMIN_NEW;
-                    }
-                    else
-                    {
-                        s_state = APP_STATE_USER_NEW;
-                    }
-                    App_ResetInput();
-                    s_display_dirty = 1;
+                    App_SetState(APP_STATE_PASSWORD_NEW);
                 }
             }
             else if (key == 'B')
             {
-                s_state = APP_STATE_MENU;
-                App_ResetInput();
-                s_display_dirty = 1;
+                App_SetState(APP_STATE_MENU);
             }
             break;
 
@@ -750,14 +722,7 @@ static void App_HandleKey(uint8_t key, uint32_t now)
                     (void)BspAs608_DeleteModel((uint16_t)index, 1U);
                     App_DeleteFingerprintId((uint16_t)index);
                     s_state = APP_STATE_FP_MENU;
-                    if (Storage_Save() != 0U)
-                    {
-                        App_SetNotice("FP DELETED", 1500U);
-                    }
-                    else
-                    {
-                        App_SetNotice("SAVE FAIL", 1500U);
-                    }
+                    App_NoticeAfterSave("FP DELETED");
                 }
                 else
                 {
@@ -1029,14 +994,7 @@ static void App_PollFingerprint(uint32_t now)
         App_AddFingerprintId((uint16_t)s_fp_new_id);
         s_state = APP_STATE_FP_MENU;
         s_last_activity_ms = now;
-        if (Storage_Save() != 0U)
-        {
-            App_SetNotice("FP SAVED", 1500U);
-        }
-        else
-        {
-            App_SetNotice("SAVE FAIL", 1500U);
-        }
+        App_NoticeAfterSave("FP SAVED");
     }
 }
 
@@ -1095,21 +1053,14 @@ static void App_BtPasswordFailure(uint32_t now)
 static void App_BtSendCardList(void)
 {
     uint8_t i;
-    char number[11];
     char uid_text[9];
 
-    BspHc06_SendString("CARDS: ");
-    App_UintToText((uint32_t)s_config->card_count, number);
-    BspHc06_SendString(number);
-    BspHc06_SendString("\r\n");
+    App_BtSendTextNumber("CARDS: ", (uint32_t)s_config->card_count, "\r\n");
 
     for (i = 0; i < s_config->card_count; i++)
     {
         App_UidToText(uid_text, s_config->card_uids[i]);
-        BspHc06_SendString("CARD ");
-        App_UintToText((uint32_t)(i + 1U), number);
-        BspHc06_SendString(number);
-        BspHc06_SendString(": ");
+        App_BtSendTextNumber("CARD ", (uint32_t)(i + 1U), ": ");
         BspHc06_SendString(uid_text);
         BspHc06_SendString("\r\n");
     }
@@ -1118,26 +1069,18 @@ static void App_BtSendCardList(void)
 static void App_BtSendFingerprintList(void)
 {
     uint8_t i;
-    char number[11];
 
-    BspHc06_SendString("FINGERPRINTS: ");
-    App_UintToText((uint32_t)s_config->fingerprint_count, number);
-    BspHc06_SendString(number);
-    BspHc06_SendString("\r\n");
+    App_BtSendTextNumber("FINGERPRINTS: ", (uint32_t)s_config->fingerprint_count, "\r\n");
 
     for (i = 0; i < s_config->fingerprint_count; i++)
     {
-        BspHc06_SendString("FP ");
-        App_UintToText((uint32_t)s_config->fingerprint_ids[i], number);
-        BspHc06_SendString(number);
-        BspHc06_SendString("\r\n");
+        App_BtSendTextNumber("FP ", (uint32_t)s_config->fingerprint_ids[i], "\r\n");
     }
 }
 
 static void App_BtFpStart(void)
 {
     uint8_t id;
-    char number[11];
 
     if (s_bt_fp_state != APP_BT_FP_NONE)
     {
@@ -1166,16 +1109,11 @@ static void App_BtFpStart(void)
     s_bt_fp_id = id;
     s_bt_fp_state = APP_BT_FP_FIRST;
 
-    BspHc06_SendString("OK: FP START ");
-    App_UintToText((uint32_t)id, number);
-    BspHc06_SendString(number);
-    BspHc06_SendString("\r\nFP PLACE 1\r\n");
+    App_BtSendTextNumber("OK: FP START ", (uint32_t)id, "\r\nFP PLACE 1\r\n");
 }
 
 static void App_BtFpCapture(void)
 {
-    char number[11];
-
     if ((s_bt_fp_state != APP_BT_FP_FIRST) &&
         (s_bt_fp_state != APP_BT_FP_SECOND))
     {
@@ -1236,10 +1174,7 @@ static void App_BtFpCapture(void)
         return;
     }
 
-    BspHc06_SendString("OK: FP ADDED ");
-    App_UintToText((uint32_t)s_bt_fp_id, number);
-    BspHc06_SendString(number);
-    BspHc06_SendString("\r\n");
+    App_BtSendTextNumber("OK: FP ADDED ", (uint32_t)s_bt_fp_id, "\r\n");
 
     s_bt_fp_state = APP_BT_FP_RELEASE;
     s_bt_fp_id = 0U;
@@ -1312,26 +1247,12 @@ static uint8_t App_BtHandleAdminCommand(const char *line, uint8_t length, uint32
         if (is_admin != 0U)
         {
             memcpy(s_config->admin_password, new_password, APP_PASSWORD_LENGTH);
-            if (Storage_Save() != 0U)
-            {
-                BspHc06_SendString("OK: ADMIN PASSWORD\r\n");
-            }
-            else
-            {
-                BspHc06_SendString("ERR: SAVE\r\n");
-            }
+            App_BtSaveReply("OK: ADMIN PASSWORD\r\n");
         }
         else
         {
             memcpy(s_config->user_password, new_password, APP_PASSWORD_LENGTH);
-            if (Storage_Save() != 0U)
-            {
-                BspHc06_SendString("OK: USER PASSWORD\r\n");
-            }
-            else
-            {
-                BspHc06_SendString("ERR: SAVE\r\n");
-            }
+            App_BtSaveReply("OK: USER PASSWORD\r\n");
         }
 
         return 1U;
@@ -1439,14 +1360,7 @@ static uint8_t App_BtHandleAdminCommand(const char *line, uint8_t length, uint32
                 else
                 {
                     App_DeleteFingerprintId((uint16_t)id);
-                    if (Storage_Save() != 0U)
-                    {
-                        BspHc06_SendString("OK: FP DELETED\r\n");
-                    }
-                    else
-                    {
-                        BspHc06_SendString("ERR: SAVE\r\n");
-                    }
+                    App_BtSaveReply("OK: FP DELETED\r\n");
                 }
             }
             else
@@ -1680,6 +1594,15 @@ static void App_UintToText(uint32_t value, char *text)
     text[count] = '\0';
 }
 
+static void App_DrawInputScreen(const char *top, const char *title,
+                                const char *mask, const char *help)
+{
+    BspOled_ShowString(0, 0, top);
+    BspOled_ShowString(0, 2, title);
+    BspOled_ShowString(0, 4, mask);
+    BspOled_ShowString(0, 6, help);
+}
+
 static void App_Render(void)
 {
     char line[24];
@@ -1709,40 +1632,17 @@ static void App_Render(void)
             break;
 
         case APP_STATE_PASSWORD:
-            BspOled_ShowString(0, 0, "SMART LOCK");
-            BspOled_ShowString(0, 2, "PASSWORD");
-            App_MakeMask(mask);
-            BspOled_ShowString(0, 4, mask);
-            BspOled_ShowString(0, 6, "#=OK *=CLR B=BACK");
-            break;
-
         case APP_STATE_ADMIN_AUTH:
-            BspOled_ShowString(0, 0, "SMART LOCK");
-            BspOled_ShowString(0, 2, "ADMIN PASSWORD");
             App_MakeMask(mask);
-            BspOled_ShowString(0, 4, mask);
-            BspOled_ShowString(0, 6, "#=OK *=CLR B=BACK");
+            App_DrawInputScreen("SMART LOCK",
+                                (s_state == APP_STATE_PASSWORD) ? "PASSWORD" : "ADMIN PASSWORD",
+                                mask, "#=OK *=CLR B=BACK");
             break;
 
         case APP_STATE_UNLOCKED:
             BspOled_ShowString(0, 0, "SMART LOCK");
             BspOled_ShowString(0, 2, "UNLOCKED");
-            if (s_unlock_source == APP_UNLOCK_CARD)
-            {
-                BspOled_ShowString(0, 3, "BY CARD");
-            }
-            else if (s_unlock_source == APP_UNLOCK_BLUETOOTH)
-            {
-                BspOled_ShowString(0, 3, "BY BLUETOOTH");
-            }
-            else if (s_unlock_source == APP_UNLOCK_FINGERPRINT)
-            {
-                BspOled_ShowString(0, 3, "BY FINGERPRINT");
-            }
-            else
-            {
-                BspOled_ShowString(0, 3, "BY PASSWORD");
-            }
+            BspOled_ShowString(0, 3, s_unlock_sources[s_unlock_source].label);
 
             auto_ms = (uint32_t)s_config->auto_lock_seconds * 1000U;
             elapsed = now - s_unlock_ms;
@@ -1772,36 +1672,14 @@ static void App_Render(void)
             BspOled_ShowString(0, 6, "6 EXIT");
             break;
 
-        case APP_STATE_ADMIN_NEW:
-        case APP_STATE_USER_NEW:
-            BspOled_ShowString(0, 0, "SETTINGS");
-            if (s_state == APP_STATE_ADMIN_NEW)
-            {
-                BspOled_ShowString(0, 2, "NEW ADMIN PWD");
-            }
-            else
-            {
-                BspOled_ShowString(0, 2, "NEW USER PWD");
-            }
+        case APP_STATE_PASSWORD_NEW:
+        case APP_STATE_PASSWORD_CONFIRM:
             App_MakeMask(mask);
-            BspOled_ShowString(0, 4, mask);
-            BspOled_ShowString(0, 6, "#=OK B=BACK");
-            break;
-
-        case APP_STATE_ADMIN_CONFIRM:
-        case APP_STATE_USER_CONFIRM:
-            BspOled_ShowString(0, 0, "SETTINGS");
-            if (s_state == APP_STATE_ADMIN_CONFIRM)
-            {
-                BspOled_ShowString(0, 2, "CONFIRM ADMIN");
-            }
-            else
-            {
-                BspOled_ShowString(0, 2, "CONFIRM USER");
-            }
-            App_MakeMask(mask);
-            BspOled_ShowString(0, 4, mask);
-            BspOled_ShowString(0, 6, "#=OK B=BACK");
+            App_DrawInputScreen("SETTINGS",
+                                ((s_state == APP_STATE_PASSWORD_NEW)
+                                     ? ((s_password_target == 0U) ? "NEW ADMIN PWD" : "NEW USER PWD")
+                                     : ((s_password_target == 0U) ? "CONFIRM ADMIN" : "CONFIRM USER")),
+                                mask, "#=OK B=BACK");
             break;
 
         case APP_STATE_CARD_ADD:
@@ -1969,21 +1847,6 @@ void App_Loop(void)
         key = BspKeypad_Scan();
         if (key != 0U)
         {
-#if APP_DEBUG_UART
-            {
-                char key_text[2];
-                char state_text[11];
-
-                key_text[0] = (char)key;
-                key_text[1] = '\0';
-                App_UintToText((uint32_t)s_state, state_text);
-                SysUart_SendString(&SysUart1, "KEY=");
-                SysUart_SendString(&SysUart1, key_text);
-                SysUart_SendString(&SysUart1, " STATE=");
-                SysUart_SendString(&SysUart1, state_text);
-                SysUart_SendString(&SysUart1, "\r\n");
-            }
-#endif
             App_HandleKey(key, now);
         }
     }
@@ -2010,11 +1873,7 @@ void App_Loop(void)
         else
         {
             remaining = ((auto_ms - elapsed) + 999U) / 1000U;
-            if (remaining != s_countdown_last)
-            {
-                s_countdown_last = (uint8_t)remaining;
-                s_display_dirty = 1;
-            }
+            App_UpdateCountdown(remaining);
         }
     }
     else if (s_state == APP_STATE_LOCKOUT)
@@ -2029,20 +1888,14 @@ void App_Loop(void)
         else
         {
             remaining = ((s_lockout_until - now) + 999U) / 1000U;
-            if (remaining != s_countdown_last)
-            {
-                s_countdown_last = (uint8_t)remaining;
-                s_display_dirty = 1;
-            }
+            App_UpdateCountdown(remaining);
         }
     }
     else if (s_state != APP_STATE_LOCKED)
     {
         if ((uint32_t)(now - s_last_activity_ms) >= APP_INPUT_TIMEOUT_MS)
         {
-            s_state = APP_STATE_LOCKED;
-            App_ResetInput();
-            s_display_dirty = 1;
+            App_SetState(APP_STATE_LOCKED);
             App_SetNotice("TIMEOUT", 1500U);
         }
     }

@@ -113,7 +113,7 @@ def make_system_block():
     d.text((800, 46), "SmartDoorLock 系统硬件连接框图", font=TITLE, fill=INK, anchor="mm")
     d.text(
         (800, 102),
-        "最小硬件方案：无电磁锁、无专用电源；继电器 CH1 作为开锁执行输出",
+        "12V 锂电 + LY03C 电磁锁：继电器 CH1 通过 COM–NO 触点控制 12V 门锁回路",
         font=SUBTITLE,
         fill=MUTED,
         anchor="mm",
@@ -178,15 +178,15 @@ def make_system_block():
         d,
         relay_box,
         "3 路继电器 CH1",
-        ["控制: PB13", "VCC=5V，高电平吸合", "不接电磁锁 / 12V"],
+        ["控制: PB13，高电平吸合", "COM–NO 串入 12V 门锁回路", "触点侧与逻辑 5V 隔离"],
         ORANGE,
         ORANGE_LINE,
     )
     card(
         d,
         hc06_box,
-        "HC-06 蓝牙",
-        ["USART3: PB10=TX, PB11=RX", "9600 bps，VCC=5V", "经典蓝牙 SPP"],
+        "BLE 蓝牙模块",
+        ["广播名 HC-06 · USART3", "PB10=TX, PB11=RX, 9600", "服务 FFE0 / Notify FFE1"],
         GREEN,
         GREEN_LINE,
     )
@@ -197,7 +197,7 @@ def make_system_block():
     d.line((635, 445, 965, 445), fill=(155, 178, 205), width=2)
     d.multiline_text(
         (cx, 470),
-        "ARM Cortex-M3 @ 72MHz\n64KB Flash / 20KB RAM\n裸机前后台，无 RTOS\n继电器 CH1 = 开锁执行输出",
+        "ARM Cortex-M3 @ 72MHz\n64KB Flash / 20KB RAM\n裸机前后台，无 RTOS\nCH1 = 12V 电磁锁执行输出",
         font=CENTER_BODY,
         fill=WHITE,
         anchor="ma",
@@ -207,14 +207,14 @@ def make_system_block():
 
     d.text(
         (800, 986),
-        "供电：OLED / RC522 / AS608 = 3.3V；HC-06 / 继电器 VCC = 5V；全部共地。",
+        "逻辑供电：USB 5V；OLED / RC522 / AS608 = 3.3V，BLE / 继电器 VCC = 5V；逻辑模块共地。",
         font=FOOTER,
         fill=MUTED,
         anchor="mm",
     )
     d.text(
         (800, 1018),
-        "调试串口：USART1 PA9/PA10，115200；下载调试：SWD PA13/PA14。",
+        "门锁回路：12V 2800mAh 锂电 → CH1 COM–NO → LY03C DC12V 0.4A 电磁锁；与逻辑地独立。",
         font=FOOTER,
         fill=MUTED,
         anchor="mm",
@@ -273,14 +273,14 @@ def make_software_flow():
     arrow(d, [(750, 1520), (750, 1560)])
 
     # Side callout for a successful unlock.
-    callout = (40, 1150, 300, 1320)
-    arrow(d, [(350, 1235), (300, 1235)], color=ORANGE_LINE, width=4)
+    callout = (24, 1150, 330, 1340)
+    arrow(d, [(350, 1235), (330, 1235)], color=ORANGE_LINE, width=4)
     panel(d, callout, ORANGE, ORANGE_LINE, radius=18)
-    d.text((170, 1180), "开锁成功", font=CARD_TITLE_SMALL, fill=INK, anchor="mm")
+    d.text((177, 1178), "开锁成功", font=CARD_TITLE_SMALL, fill=INK, anchor="mm")
     d.multiline_text(
-        (170, 1218),
-        "CH1 继电器吸合\nOLED 显示开锁来源\n5 秒自动回锁",
-        font=CARD_BODY_SMALL,
+        (177, 1214),
+        "CH1 吸合 → 12V 锁缩回\nOLED 显示开锁来源\n5 秒自动回锁 → 锁舌弹出",
+        font=font("msyh.ttc", 19),
         fill=INK,
         anchor="ma",
         align="center",
@@ -303,7 +303,7 @@ def make_software_flow():
         [
             "硬件初始化",
             "SysTick 1ms · USART1/2/3 · OLED · 键盘",
-            "RC522 · AS608 · HC-06 · Relay",
+            "RC522 · AS608 · BLE 模块 · 继电器 CH1",
         ],
         BLUE,
         BLUE_LINE,
@@ -314,7 +314,7 @@ def make_software_flow():
         [
             "App_Init",
             "从 Flash 读取配置 · 进入 LOCKED",
-            "继电器断开 · 显示启动画面",
+            "继电器释放 · 12V 电磁锁断电",
         ],
         BLUE,
         BLUE_LINE,
@@ -326,7 +326,7 @@ def make_software_flow():
         [
             "事件轮询",
             "10ms 键盘 · 100ms RC522",
-            "150ms AS608 · 持续解析 HC-06 行命令",
+            "150ms AS608 · 持续解析 BLE 行命令",
         ],
         BLUE,
         BLUE_LINE,
@@ -365,7 +365,7 @@ def make_software_flow():
 
     d.text(
         (750, 1845),
-        "四种开锁来源：密码 / 指纹 / 门卡 / 蓝牙；蓝牙命令：OPEN / LOCK / STATUS。",
+        "四种开锁来源：密码 / 指纹 / 门卡 / 蓝牙；蓝牙管理员会话：AUTH 后可远程管理密码、门卡和指纹。",
         font=FOOTER,
         fill=MUTED,
         anchor="mm",
@@ -374,10 +374,110 @@ def make_software_flow():
     img.save(OUT_DIR / "software_flow.png", dpi=(200, 200))
 
 
+def make_relay_wiring():
+    """Generate the relay contact-side wiring diagram for the 12 V solenoid lock."""
+    img = Image.new("RGB", (1600, 1050), BG)
+    d = ImageDraw.Draw(img)
+    d.text((800, 48), "12V 电磁锁执行回路接线图", font=TITLE, fill=INK, anchor="mm")
+    d.text(
+        (800, 102),
+        "3 根杜邦线经继电器螺丝端子连接：电池 + → COM；NO → 门锁 +；门锁 − → 电池 −",
+        font=SUBTITLE,
+        fill=MUTED,
+        anchor="mm",
+    )
+
+    battery = (70, 260, 430, 500)
+    relay = (570, 180, 1050, 470)
+    lock = (1170, 260, 1530, 500)
+    card(
+        d,
+        battery,
+        "12V 锂电池组",
+        ["12V / 2800mAh", "3 节锂电 · XH2.54 接口", "仅作门锁回路电源"],
+        BLUE,
+        BLUE_LINE,
+    )
+    card(
+        d,
+        relay,
+        "3 路继电器模块 · CH1",
+        ["线圈 VCC=5V，GND → 逻辑地", "IN1 ← PB13，高电平吸合", "螺丝端子：COM / NO / NC"],
+        ORANGE,
+        ORANGE_LINE,
+        body_font=font("msyh.ttc", 20),
+    )
+    card(
+        d,
+        lock,
+        "LY03C 电磁锁",
+        ["DC12V · 0.4A", "通电缩回 / 断电弹出", "行程 10mm"],
+        PURPLE,
+        PURPLE_LINE,
+    )
+
+    # Terminal dots on the bottom edge of the relay board. Labels sit inside the box.
+    terminals = {"COM": 690, "NO": 810, "NC": 930}
+    terminal_y = 470
+    for name, x in terminals.items():
+        d.ellipse((x - 12, terminal_y - 12, x + 12, terminal_y + 12), fill=WHITE, outline=INK, width=3)
+        d.text((x, terminal_y - 38), name, font=ARROW_FONT, fill=INK if name != "NC" else MUTED, anchor="mm")
+    d.text((930, terminal_y + 25), "不接", font=ARROW_FONT, fill=MUTED, anchor="mm")
+
+    # Battery and lock terminals on the side facing the relay board.
+    d.text((408, 340), "+", font=font("msyhbd.ttc", 28), fill=(185, 45, 45), anchor="rm")
+    d.text((408, 440), "−", font=font("msyhbd.ttc", 28), fill=INK, anchor="rm")
+    d.text((1192, 340), "+", font=font("msyhbd.ttc", 28), fill=(185, 45, 45), anchor="lm")
+    d.text((1192, 440), "−", font=font("msyhbd.ttc", 28), fill=INK, anchor="lm")
+
+    red = (190, 45, 45)
+    black = (45, 52, 60)
+    # ① Battery + -> COM
+    arrow(d, [(430, 340), (550, 340), (550, 590), (690, 590), (690, 482)], color=red, width=5)
+    # ② NO -> lock +
+    arrow(d, [(810, 482), (810, 530), (1120, 530), (1120, 340), (1170, 340)], color=red, width=5)
+    # ③ Lock - -> battery -
+    arrow(d, [(1170, 440), (1090, 440), (1090, 680), (510, 680), (510, 440), (430, 440)], color=black, width=5)
+
+    # Compact legend below the schematic.
+    d.rounded_rectangle((70, 760, 1530, 875), radius=14, fill=WHITE, outline=(205, 215, 225), width=2)
+    d.text((100, 793), "①", font=font("msyhbd.ttc", 28), fill=red, anchor="lm")
+    d.text((145, 793), "电池 + → CH1 COM", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((560, 793), "②", font=font("msyhbd.ttc", 28), fill=red, anchor="lm")
+    d.text((605, 793), "CH1 NO → 门锁 +", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((1010, 793), "③", font=font("msyhbd.ttc", 28), fill=black, anchor="lm")
+    d.text((1055, 793), "门锁 − → 电池 −", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((100, 840), "线色以实物为准；端子以模块丝印为准。杜邦线拧紧，避免松脱或短路。", font=ARROW_FONT, fill=MUTED, anchor="lm")
+
+    d.text(
+        (800, 917),
+        "PB13=1 → CH1 线圈吸合 → COM–NO 闭合 → 12V 加在锁两端 → 锁舌缩回（开锁）",
+        font=font("msyh.ttc", 23),
+        fill=INK,
+        anchor="mm",
+    )
+    d.text(
+        (800, 958),
+        "PB13=0 或 5 秒自动回锁 → 继电器释放 → 门锁断电 → 弹簧使锁舌弹出（上锁）",
+        font=font("msyh.ttc", 23),
+        fill=INK,
+        anchor="mm",
+    )
+    d.text(
+        (800, 1010),
+        "注意：12V 回路与 USB 5V / 3.3V 逻辑供电相互独立；锂电池负极不要接 STM32 或 ST-Link 的 GND。",
+        font=font("msyhbd.ttc", 21),
+        fill=(185, 45, 45),
+        anchor="mm",
+    )
+    img.save(OUT_DIR / "relay_wiring.png", dpi=(200, 200))
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     make_system_block()
     make_software_flow()
+    make_relay_wiring()
 
 
 if __name__ == "__main__":
