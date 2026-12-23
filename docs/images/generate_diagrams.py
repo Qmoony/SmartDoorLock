@@ -375,13 +375,17 @@ def make_software_flow():
 
 
 def make_relay_wiring():
-    """Generate the relay contact-side wiring diagram for the 12 V solenoid lock."""
+    """Generate the 12 V solenoid lock diagram using low-side switching.
+
+    CH1 sits in the negative return path: battery + feeds the lock + directly,
+    while battery - -> COM and NO -> lock - switch the negative side.
+    """
     img = Image.new("RGB", (1600, 1050), BG)
     d = ImageDraw.Draw(img)
     d.text((800, 48), "12V 电磁锁执行回路接线图", font=TITLE, fill=INK, anchor="mm")
     d.text(
         (800, 102),
-        "3 根杜邦线经继电器螺丝端子连接：电池 + → COM；NO → 门锁 +；门锁 − → 电池 −",
+        "低边开关（继电器切断负极）：电池 + 与门锁 + 红线直连；电池 − → COM；NO → 门锁 −",
         font=SUBTITLE,
         fill=MUTED,
         anchor="mm",
@@ -432,40 +436,41 @@ def make_relay_wiring():
 
     red = (190, 45, 45)
     black = (45, 52, 60)
-    # ① Battery + -> COM
-    arrow(d, [(430, 340), (550, 340), (550, 590), (690, 590), (690, 482)], color=red, width=5)
-    # ② NO -> lock +
-    arrow(d, [(810, 482), (810, 530), (1120, 530), (1120, 340), (1170, 340)], color=red, width=5)
-    # ③ Lock - -> battery -
-    arrow(d, [(1170, 440), (1090, 440), (1090, 680), (510, 680), (510, 440), (430, 440)], color=black, width=5)
+    # ① Battery + -> lock +: the positive rail is wired straight through (red).
+    arrow(d, [(430, 340), (475, 340), (475, 145), (1125, 145), (1125, 340), (1170, 340)], color=red, width=5)
+    label(d, (800, 145), "红线直连（正极不经过继电器）")
+    # ② Battery - -> COM: the low-side contact switches the negative return (black).
+    arrow(d, [(430, 440), (510, 440), (510, 590), (690, 590), (690, 482)], color=black, width=5)
+    # ③ NO -> lock -: negative side of the solenoid coil (black).
+    arrow(d, [(810, 482), (810, 530), (1090, 530), (1090, 440), (1170, 440)], color=black, width=5)
 
     # Compact legend below the schematic.
     d.rounded_rectangle((70, 760, 1530, 875), radius=14, fill=WHITE, outline=(205, 215, 225), width=2)
     d.text((100, 793), "①", font=font("msyhbd.ttc", 28), fill=red, anchor="lm")
-    d.text((145, 793), "电池 + → CH1 COM", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
-    d.text((560, 793), "②", font=font("msyhbd.ttc", 28), fill=red, anchor="lm")
-    d.text((605, 793), "CH1 NO → 门锁 +", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((145, 793), "电池 + ↔ 门锁 +（红线直连）", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((590, 793), "②", font=font("msyhbd.ttc", 28), fill=black, anchor="lm")
+    d.text((635, 793), "电池 − → CH1 COM", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
     d.text((1010, 793), "③", font=font("msyhbd.ttc", 28), fill=black, anchor="lm")
-    d.text((1055, 793), "门锁 − → 电池 −", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
-    d.text((100, 840), "线色以实物为准；端子以模块丝印为准。杜邦线拧紧，避免松脱或短路。", font=ARROW_FONT, fill=MUTED, anchor="lm")
+    d.text((1055, 793), "CH1 NO → 门锁 −", font=font("msyhbd.ttc", 24), fill=INK, anchor="lm")
+    d.text((100, 840), "低边开关：正极红线直连，负极黑线经 COM–NO 通断；线色以实物为准，端子以丝印为准，杜邦线拧紧。", font=ARROW_FONT, fill=MUTED, anchor="lm")
 
     d.text(
         (800, 917),
-        "PB13=1 → CH1 线圈吸合 → COM–NO 闭合 → 12V 加在锁两端 → 锁舌缩回（开锁）",
+        "PB13=1 → CH1 线圈吸合 → COM–NO 闭合、负极回路接通 → 12V 加在锁两端 → 锁舌缩回（开锁）",
         font=font("msyh.ttc", 23),
         fill=INK,
         anchor="mm",
     )
     d.text(
         (800, 958),
-        "PB13=0 或 5 秒自动回锁 → 继电器释放 → 门锁断电 → 弹簧使锁舌弹出（上锁）",
+        "PB13=0 或 5 秒自动回锁 → 继电器释放 → COM–NO 断开、负极回路切断 → 门锁断电 → 弹簧使锁舌弹出（上锁）",
         font=font("msyh.ttc", 23),
         fill=INK,
         anchor="mm",
     )
     d.text(
         (800, 1010),
-        "注意：12V 回路与 USB 5V / 3.3V 逻辑供电相互独立；锂电池负极不要接 STM32 或 ST-Link 的 GND。",
+        "注意：低边开关切断的是门锁负极回路；12V 回路与 USB 5V / 3.3V 逻辑供电仍相互独立，锂电池负极不要接 STM32 或 ST-Link 的 GND。",
         font=font("msyhbd.ttc", 21),
         fill=(185, 45, 45),
         anchor="mm",
