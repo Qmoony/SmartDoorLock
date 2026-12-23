@@ -1,0 +1,22 @@
+# Keil MDK generated output
+Objects/
+Listings/
+DebugConfig/
+*.uvguix.*
+*.o
+*.d
+*.axf
+*.map
+*.lst
+*.lnp
+*.dep
+*.build_log.htm
+
+# Host test binaries and local build output
+tests/*.exe
+build/
+
+# Logs and OS files
+*.log
+Thumbs.db
+.DS_Store

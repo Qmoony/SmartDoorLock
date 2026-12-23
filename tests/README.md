@@ -1,6 +1,6 @@
 # Host logic tests
 
-These tests run on the PC and do not require the STM32 board. They compile the actual firmware logic modules with the MinGW GCC compiler.
+These tests run on the PC and do not require the STM32 board. They compile the actual firmware logic modules with GCC (MinGW on Windows; the Ubuntu GitHub Actions runner uses the system GCC).
 
 ## test_logic.c
 
