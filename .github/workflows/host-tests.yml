@@ -1,0 +1,45 @@
+name: Host tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host tests (GCC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show compiler version
+        run: gcc --version
+
+      - name: Build and run host tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/smartdoorlock-host-tests"
+          mkdir -p "$OUT"
+
+          gcc -std=c99 -Wall -Wextra -Werror -I System \
+            tests/test_logic.c System/password.c System/crc.c \
+            -o "$OUT/test_logic"
+          "$OUT/test_logic"
+
+          gcc -std=c99 -Wall -Wextra -I tests/host_include -I App -I System -I Hardware \
+            tests/test_app.c App/app.c System/password.c \
+            -o "$OUT/test_app"
+          "$OUT/test_app"
+
+          gcc -std=c99 -Wall -Wextra -Werror -I tests/host_include -I Hardware -I System \
+            tests/test_as608.c Hardware/bsp_as608.c \
+            -o "$OUT/test_as608"
+          "$OUT/test_as608"
