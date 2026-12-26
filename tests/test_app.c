@@ -1,3 +1,10 @@
+/*
+ * tests/test_app.c - App 层状态机的主机行为/快照测试
+ * 编译真实 App/app.c 与 Password 模块，用内存假件替换 OLED、键盘、RC522、AS608、蓝牙、继电器、
+ * 时钟、UART 与 Storage，在 PC 上确定性回放按键、刷卡、指纹、蓝牙命令及时间流逝。
+ * 观察点：g_relay、g_config、保存/模板调用计数、UART/蓝牙日志、OLED 字符页快照。
+ * 只验证软件状态机/协议文本，不代替 Keil/ARM 编译及真实硬件验证。
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +18,7 @@
 #include "bsp_hc06.h"
 #include "bsp_as608.h"
 
+/* 断言计数，以及 App 使用的内存假件；初值在 reset_system() 统一重建。 */
 static int g_tests_run = 0;
 static int g_tests_failed = 0;
 
@@ -57,6 +65,7 @@ void SysTick_DelayMs(uint32_t ms)
     g_now_ms += ms;
 }
 
+/* 向定长日志追加文本并维持 NUL；capacity 含结尾，超长部分截断。 */
 static void append_text(char *dst, uint16_t *length, uint16_t capacity,
                         const char *text)
 {
@@ -142,7 +151,9 @@ uint8_t BspRfid_ReadUid(uint8_t uid[4])
 
     /* Simulate a real RC522 read taking longer than the loop-start timestamp.
        This reproduces the stale-now timing bug if the firmware does not
-       refresh its timestamp before comparing elapsed times. */
+       refresh its timestamp before comparing elapsed times.
+       中文说明：读卡后故意推进假时钟 2 ms，使实际时间晚于 App_Loop 开头的 now；
+       若后续仍用旧 now 做无符号减法可能下溢，此延迟即该回归的触发器。 */
     g_now_ms += 2U;
     return 1;
 }
@@ -224,6 +235,7 @@ uint8_t Storage_Save(void)
 
 /* ---- simulation helpers ---- */
 
+/* 推进假时间：按不超过 10 ms 的步长运行 App_Loop，最后处理余数。 */
 static void advance_ms(uint32_t ms)
 {
     while (ms >= 10U)
@@ -239,12 +251,14 @@ static void advance_ms(uint32_t ms)
     }
 }
 
+/* 放入一个按键事件并推进 10 ms，让假键盘扫描取走一次。 */
 static void send_key(uint8_t key)
 {
     g_key = key;
     advance_ms(10U);
 }
 
+/* 逐字符模拟按键，每个字符推进 10 ms。 */
 static void send_text(const char *text)
 {
     while (*text != '\0')
@@ -254,6 +268,7 @@ static void send_text(const char *text)
     }
 }
 
+/* 向蓝牙假 RX 队列追加原始字节，不推进时间。 */
 static void bt_queue(const char *text)
 {
     while (*text != '\0')
@@ -267,12 +282,14 @@ static void bt_queue(const char *text)
     }
 }
 
+/* 清空蓝牙发送日志，便于精确比较下一条应答。 */
 static void clear_bt_log(void)
 {
     g_hc06_log_len = 0U;
     g_hc06_log[0] = '\0';
 }
 
+/* 模拟一条完整蓝牙命令（text 自带 CR/LF）：重置 RX、清空日志、入队并推进 10 ms。 */
 static void bt_command(const char *text)
 {
     g_bt_rx_head = 0U;
@@ -282,6 +299,10 @@ static void bt_command(const char *text)
     advance_ms(10U);
 }
 
+/*
+ * 用例间软复位：恢复默认配置（123456/654321、自动锁 5 s）与全部假件、日志/计数，时钟归零；
+ * 调 App_Init() 后推进 600 ms，越过启动画面和读卡初始去抖，处于稳定 LOCKED 待机。
+ */
 static void reset_system(void)
 {
     memset(&g_config, 0, sizeof(g_config));
@@ -322,6 +343,7 @@ static void reset_system(void)
     advance_ms(600U);
 }
 
+/* 设置在场 UID 并推进 200 ms，覆盖两次 100 ms 读卡轮询以产生一次到场事件。 */
 static void present_card(const uint8_t uid[4])
 {
     memcpy(g_card_uid, uid, 4U);
@@ -329,12 +351,14 @@ static void present_card(const uint8_t uid[4])
     advance_ms(200U);
 }
 
+/* 清在场标志并推进 600 ms，足够 5 次失败去抖确认离场。 */
 static void remove_card(void)
 {
     g_card_present_sim = 0U;
     advance_ms(600U);
 }
 
+/* 在假 OLED 指定页的字符缓冲中查找子串，存在返回 1，否则 0。 */
 static int screen_has(uint8_t page, const char *text)
 {
     if ((page >= 8U) || (text == 0))
@@ -345,6 +369,7 @@ static int screen_has(uint8_t page, const char *text)
     return (strstr((const char *)g_oled[page], text) != 0) ? 1 : 0;
 }
 
+/* 断言辅助：累计并打印 PASS/FAIL；单个失败不中止后续用例。 */
 static void check(const char *name, int condition)
 {
     g_tests_run++;
@@ -361,6 +386,7 @@ static void check(const char *name, int condition)
 
 /* ---- test cases ---- */
 
+/* 启动状态/默认密码：普通密码开锁与5s自动回锁、虚位密码开锁、普通用户密码不能进入管理员菜单。 */
 static void test_passwords(void)
 {
     reset_system();
@@ -387,6 +413,7 @@ static void test_passwords(void)
     check("admin menu not entered", screen_has(0U, "SMART LOCK"));
 }
 
+/* 本地失败锁定：连续5次错误进入倒计时，60 s 后恢复待机且可正常开锁。 */
 static void test_lockout(void)
 {
     uint8_t i;
@@ -408,6 +435,7 @@ static void test_lockout(void)
     check("can unlock after lockout", g_relay == 1U);
 }
 
+/* 本地管理员菜单：进入MENU、两次输入改管理员密码、请求Flash保存、退出后用新密码开锁。 */
 static void test_admin_menu(void)
 {
     reset_system();
@@ -432,6 +460,7 @@ static void test_admin_menu(void)
     check("new admin password unlocks", g_relay == 1U);
 }
 
+/* 门卡主流程：菜单刷卡登记与提示、退出后白名单卡开锁并显示来源、未知卡拒绝、菜单删除并持久化。 */
 static void test_card(void)
 {
     const uint8_t uid[4] = {0x12, 0x34, 0x56, 0x78};
@@ -471,6 +500,7 @@ static void test_card(void)
     check("card deleted notice", screen_has(7U, "CARD DELETED"));
 }
 
+/* 本地指纹主流程：进入指纹菜单、两次连续取图录入并登记/保存、退出后匹配开锁、菜单删除模板与白名单。 */
 static void test_fingerprint(void)
 {
     reset_system();
@@ -516,6 +546,7 @@ static void test_fingerprint(void)
     check("fingerprint deleted notice", screen_has(7U, "FP DELETED"));
 }
 
+/* 蓝牙公共命令：STATUS、OPEN 管理员/用户密码开锁并记来源日志、LOCK 上锁、错误密码拒绝。 */
 static void test_bluetooth(void)
 {
     reset_system();
@@ -549,6 +580,7 @@ static void test_bluetooth(void)
           strstr(g_hc06_log, "ERR: PASSWORD") != 0);
 }
 
+/* 蓝牙管理员会话：未认证拒绝、AUTH 仅接受管理员且不开锁、LOGOUT、30s空闲超时/续期、成功开锁/重新上锁后不复活。 */
 static void test_bluetooth_admin_session(void)
 {
     reset_system();
@@ -604,6 +636,7 @@ static void test_bluetooth_admin_session(void)
           strstr(g_hc06_log, "ERR: AUTH") != 0);
 }
 
+/* 蓝牙管理命令：CARD LIST/DEL、FP LIST/DEL 的格式/边界/持久化，PASSWD ADMIN/USER 的两次校验、保存及新密码键盘生效。 */
 static void test_bluetooth_admin_commands(void)
 {
     uint32_t saves_before;
@@ -713,6 +746,7 @@ static void test_bluetooth_admin_commands(void)
     check("bt changed admin password works on keypad", screen_has(0U, "MENU") != 0);
 }
 
+/* 蓝牙远程录入成功路径：FP ADD 分配空闲槽且不提前保存，两次 CAPTURE 合并/存储/保存一次，录入期间暂停本地搜索，RELEASE 后新指纹可本机开锁。 */
 static void test_bluetooth_fingerprint_add(void)
 {
     reset_system();
@@ -784,6 +818,7 @@ static void test_bluetooth_fingerprint_add(void)
           screen_has(3U, "BY FINGERPRINT") != 0);
 }
 
+/* 蓝牙录入错误：模块不可用、白名单满、取消、会话超时清上下文、Flash保存失败时回滚RAM白名单并删除模块模板。 */
 static void test_bluetooth_fingerprint_add_errors(void)
 {
     uint8_t i;
@@ -842,6 +877,7 @@ static void test_bluetooth_fingerprint_add_errors(void)
     check("bt fp save failure deletes module", g_fp_delete_calls == 2U);
 }
 
+/* 全局认证计数：蓝牙/键盘失败互通，AUTH成功重置计数，第5次触发共享锁定；锁定拒绝蓝牙和键盘；蓝牙不支持虚位密码。 */
 static void test_bluetooth_global_lockout(void)
 {
     uint8_t i;
@@ -895,6 +931,7 @@ static void test_bluetooth_global_lockout(void)
           strstr(g_hc06_log, "ERR: PASSWORD") != 0);
 }
 
+/* 低功耗：启动屏亮；锁定无操作30 s发熄屏命令；任意键唤醒并恢复显示。 */
 static void test_low_power(void)
 {
     reset_system();
@@ -909,6 +946,7 @@ static void test_low_power(void)
 }
 
 /* Exact whole-screen characterisations; the "|" separates OLED pages 0..7. */
+/* 整屏快照比较：每页截到 NUL，用 '|' 连接页0..7后与 expected 逐字符比较，失败打印期望/实际。 */
 static void check_frame(const char *name, const char *expected)
 {
     char actual[200];
@@ -939,6 +977,7 @@ static void check_frame(const char *name, const char *expected)
     }
 }
 
+/* 精确蓝牙应答比较：整段发送日志须与 expected 完全一致（含大小写、空格、CRLF），失败打印两者。 */
 static void check_bt_exact(const char *name, const char *expected)
 {
     check(name, strcmp(g_hc06_log, expected) == 0);
@@ -948,6 +987,7 @@ static void check_bt_exact(const char *name, const char *expected)
     }
 }
 
+/* 全屏字符快照回归：覆盖待机、密码/管理员输入掩码、错误提示、解锁/倒计时、菜单、改密、门卡增删、指纹菜单各阶段、锁定及各开锁来源文案与页位置。 */
 static void test_screen_snapshots(void)
 {
     uint8_t i;
@@ -1059,6 +1099,7 @@ static void test_screen_snapshots(void)
         "SMART LOCK||UNLOCKED|BY FINGERPRINT||AUTO LOCK 5s||#: LOCK");
 }
 
+/* 蓝牙应答精确快照：锁定STATUS、未知命令、密码错误、AUTH成功、空卡/指纹列表、LOGOUT 的完整文本。 */
 static void test_bluetooth_snapshots(void)
 {
     reset_system();
@@ -1078,6 +1119,7 @@ static void test_bluetooth_snapshots(void)
     check_bt_exact("bt exact logout", "OK: LOGOUT\r\n");
 }
 
+/* 测试入口：先跑整屏/蓝牙文本快照，再依次运行各业务场景；最后汇总并据失败数返回退出码。 */
 int main(void)
 {
     test_screen_snapshots();
