@@ -1,3 +1,11 @@
+"""生成软件设计文档使用的三张配图（系统框图、软件流程、继电器接线）。
+
+运行环境：Windows + Pillow，从系统字体目录加载微软雅黑（msyh.ttc / msyhbd.ttc）。
+输出固定写到本脚本所在目录的 system_block.png、software_flow.png、relay_wiring.png；
+绘图坐标/颜色/文案与 docs/software_design.md 对应，修改配图后应重新渲染并复核文档。
+本脚本仅绘制位图，不参与固件编译或运行时逻辑。
+"""
+
 from __future__ import annotations
 
 import math
@@ -5,9 +13,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+# 输出目录取脚本自身位置，不受启动时工作目录影响；字体目录为 Windows 系统默认路径。
 OUT_DIR = Path(__file__).resolve().parent
 FONT_DIR = Path(r"C:\Windows\Fonts")
 
+# 统一的浅色卡片配色：BG 画布、INK/MUTED 文字、ARROW/SHADOW 线条与阴影，以及各功能域填充/描边。
 BG = (247, 250, 252)
 INK = (31, 41, 55)
 MUTED = (84, 100, 115)
@@ -29,6 +39,7 @@ def font(name: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT_DIR / name), size)
 
 
+# 模块导入即加载各层级字体：标题用粗体 msyhbd.ttc，正文用常规 msyh.ttc，尺寸为最终像素字号。
 TITLE = font("msyhbd.ttc", 46)
 SUBTITLE = font("msyh.ttc", 23)
 CARD_TITLE = font("msyhbd.ttc", 30)
@@ -44,6 +55,8 @@ FLOW_BODY = font("msyh.ttc", 25)
 FLOW_SMALL = font("msyh.ttc", 22)
 
 
+# 以下为通用绘图原语：arrowhead 在箭杆末端按单位方向向量和垂直法向量计算三角形三顶点；
+# arrow 画折线/两端可选箭头，label 在连线旁画带圆角背景的文字，panel/card 画阴影卡片。
 def arrowhead(draw: ImageDraw.ImageDraw, tip, base, color=ARROW, width=4, size=16):
     tx, ty = tip
     bx, by = base
@@ -106,6 +119,7 @@ def card(draw: ImageDraw.ImageDraw, box, title, lines, fill, outline,
     )
 
 
+# 图1：1600x1040 系统硬件连接框图。模块卡片和连线均为坐标绘制，不是交互式控件。
 def make_system_block():
     img = Image.new("RGB", (1600, 1040), BG)
     d = ImageDraw.Draw(img)
@@ -241,6 +255,7 @@ def flow_box(draw, box, lines, fill, outline, title_font=FLOW_TITLE, body_font=F
         )
 
 
+# 图2：1500x1900 软件主流程/事件轮询/状态处理/显示与低功耗顺序图；flow_box 绘制圆角步骤框。
 def make_software_flow():
     img = Image.new("RGB", (1500, 1900), BG)
     d = ImageDraw.Draw(img)
@@ -374,6 +389,7 @@ def make_software_flow():
     img.save(OUT_DIR / "software_flow.png", dpi=(200, 200))
 
 
+# 图3：1600x1050 门锁接线图（原有英文 docstring 说明低边开关的电流回路）。
 def make_relay_wiring():
     """Generate the 12 V solenoid lock diagram using low-side switching.
 
@@ -478,6 +494,7 @@ def make_relay_wiring():
     img.save(OUT_DIR / "relay_wiring.png", dpi=(200, 200))
 
 
+# 命令行入口：确保输出目录存在，依次重绘三张图片并覆盖同名 PNG；不修改其他文档。
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     make_system_block()
